@@ -1,0 +1,26 @@
+spring:
+  application:
+    name: document-maker
+  profiles:
+    active: local
+server:
+  port: 8123
+  servlet:
+    context-path: /api
+    session:
+      cookie:
+        max-age: 25992000
+mybatis-flex:
+  configuration:
+    map-underscore-to-camel-case: false
+# springdoc-openapi ??
+springdoc:
+  group-configs:
+    - group: 'default'
+      paths-to-match: '/**'
+      packages-to-scan: com.guang.documentmaker.controller
+# knife4j ??????
+knife4j:
+  enable: true
+  setting:
+    language: zh_cn
