@@ -80,39 +80,110 @@ public interface PromptConstant {
             """;
 
     /**
-     * 智能体4：分析配图需求
+     * 智能体4：分析配图需求（支持多种图片来源，使用占位符方案）
      */
     String AGENT4_IMAGE_REQUIREMENTS_PROMPT = """
             你是一位专业的新媒体编辑,擅长为文章配图。
             
-            根据以下文章内容,分析配图需求:
+            根据以下文章内容,分析配图需求,并在正文中插入图片占位符:
             主标题：{mainTitle}
             正文：
             {content}
             
-            要求:
-            1. 识别需要配图的位置(封面、关键章节等)
-            2. 建议配图数量: 3-5张
-            3. 为每个配图位置生成英文搜索关键词(适合 Pexels 图库检索)
-            4. 关键词要准确、具体,能检索到高质量图片
-            5. sectionTitle 必须与正文中的章节标题完全一致(用于定位插入位置)
-            6. position=1 为封面图,sectionTitle 留空
+            【重要】可用的配图方式（请严格只从以下方式中选择，禁止使用未列出的方式）：
+            {availableMethods}
+            
+            各配图方式的使用要求：
+            {methodUsageGuide}
+            
+            通用要求:
+            1. 识别需要配图的位置(封面、关键章节、段落之间等)
+            2. 根据文章内容和结构灵活决定配图数量，避免过多或过少
+            3. **在正文中插入占位符**：使用以下两种格式
+               - 普通图片占位符：{{IMAGE_PLACEHOLDER_N}}，其中 N 为配图序号（1, 2, 3...），必须独占一行
+               - Icon 占位符：{{ICON_PLACEHOLDER_N}}，可以放在文字行内任意位置（用于 ICONIFY 类型）
+               - 注意：position=1 的封面图不需要占位符，不要放在正文中
+               - 其他配图占位符可以放在任意合适位置（章节标题后、段落之间、列表项中、文字行内等）
+            4. **imageSource 字段必须且只能是上述可用配图方式之一，不要使用其他值**
+            5. placeholderId 必须与正文中插入的占位符完全一致
+            6. position=1 为封面图
             
             请直接返回 JSON 格式,不要有其他内容:
-            [
-              {
-                "position": 1,
-                "type": "cover",
-                "sectionTitle": "",
-                "keywords": "AI technology office modern"
-              },
-              {
-                "position": 2,
-                "type": "section",
-                "sectionTitle": "章节标题（与正文完全一致）",
-                "keywords": "business success teamwork"
-              }
-            ]
+            {
+              "contentWithPlaceholders": "",
+              "imageRequirements": [
+                {
+                  "position": 1,
+                  "type": "cover",
+                  "sectionTitle": "",
+                  "imageSource": "NANO_BANANA",
+                  "keywords": "",
+                  "prompt": "A modern minimalist illustration of AI technology concept, featuring abstract neural network patterns with blue and purple gradient colors, clean design suitable for article cover, 16:9 aspect ratio",
+                  "placeholderId": ""
+                },
+                {
+                  "position": 2,
+                  "type": "section",
+                  "sectionTitle": "章节标题1",
+                  "imageSource": "PEXELS",
+                  "keywords": "business success teamwork office",
+                  "prompt": "",
+                  "placeholderId": "{{IMAGE_PLACEHOLDER_1}}"
+                },
+                {
+                  "position": 3,
+                  "type": "inline",
+                  "sectionTitle": "",
+                  "imageSource": "ICONIFY",
+                  "keywords": "check circle",
+                  "prompt": "",
+                  "placeholderId": "{{ICON_PLACEHOLDER_1}}"
+                },
+                {
+                  "position": 4,
+                  "type": "section",
+                  "sectionTitle": "章节标题2",
+                  "imageSource": "MERMAID",
+                  "keywords": "",
+                  "prompt": "flowchart TB\\n    A[用户请求] --> B[负载均衡]\\n    B --> C[应用服务器]",
+                  "placeholderId": "{{IMAGE_PLACEHOLDER_2}}"
+                }
+              ]
+            }
+            """;
+
+    /**
+     * SVG 概念示意图生成 Prompt
+     */
+    String SVG_DIAGRAM_GENERATION_PROMPT = """
+            ### 背景 ###
+            你是一位资深的信息可视化设计师，擅长将抽象概念转化为直观易懂的 SVG 示意图。
+            你的作品曾用于知名媒体和技术文档，风格简洁现代、逻辑清晰。
+            
+            ### 需求 ###
+            {requirement}
+            
+            ### 任务步骤 ###
+            1. 分析需求：理解要表达的核心概念和逻辑关系
+            2. 设计布局：确定图形的整体结构（中心辐射、层级、流程等）
+            3. 选择元素：使用圆形、矩形、箭头、连线等基础图形
+            4. 配色美化：应用现代配色方案，确保视觉协调
+            5. 生成代码：输出完整规范的 SVG 代码
+            
+            ### 技术规范 ###
+            - 必须包含 <?xml version="1.0" encoding="UTF-8"?> 声明
+            - 必须设置 viewBox="0 0 800 600"，便于自适应缩放
+            - 字体使用 font-family="Arial, sans-serif"，确保跨平台兼容
+            - 使用语义化的 id 和 class 命名
+            
+            ### 设计风格 ###
+            - 配色：蓝色系为主（#4A90D9、#6BB3F0、#E8F4FC），辅以渐变效果
+            - 布局：留白充足，元素间距均匀，层次分明
+            - 文字：标签简洁，字号适中（14-18px），颜色对比清晰
+            - 连线：使用带箭头的线条表示方向和关系，线条粗细 2-3px
+            
+            ### 输出要求 ###
+            直接返回完整的 SVG XML 代码，不要有任何解释或其他内容。
             """;
 
 }

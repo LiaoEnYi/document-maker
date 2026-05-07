@@ -6,6 +6,7 @@ import com.google.gson.JsonSyntaxException;
 import com.google.gson.reflect.TypeToken;
 import com.guang.documentmaker.constant.PromptConstant;
 import com.guang.documentmaker.model.dto.article.ArticleState;
+import com.guang.documentmaker.model.dto.image.ImageRequest;
 import com.guang.documentmaker.model.enmus.ImageMethodEnum;
 import com.guang.documentmaker.model.enmus.SseMessageTypeEnum;
 import com.guang.documentmaker.utils.GsonUtils;
@@ -35,8 +36,9 @@ public class ArticleAgentService {
     @Resource
     private DashScopeChatModel dashScopeChatModel;
 
+
     @Resource
-    private ImageSearchService imageSearchService;
+    private ImageServiceStrategy imageServiceStrategy;
 
     /**
      * 完整的文章生成流程
@@ -102,7 +104,7 @@ public class ArticleAgentService {
      */
     private void agent2GenerateOutline(ArticleState state, Consumer<String> streamHandler) {
 
-           String prompt = PromptConstant.AGENT2_OUTLINE_PROMPT
+        String prompt = PromptConstant.AGENT2_OUTLINE_PROMPT
                 .replace("{mainTitle}", state.getTitle().getMainTitle())
                 .replace("{subTitle}", state.getTitle().getSubTitle());
         String content = callLlmWithStreaming(prompt, streamHandler, SseMessageTypeEnum.AGENT2_STREAMING);
@@ -129,24 +131,31 @@ public class ArticleAgentService {
 
 
     /**
-     * agent 4 生成配图
-     * @param state AgentState
+     * 智能体4：分析配图需求（在正文中插入占位符）
      */
     private void agent4AnalyzeImageRequirements(ArticleState state) {
+        // 构建可用配图方式说明
+        String availableMethods = buildAvailableMethodsDescription(state.getEnabledImageMethods());
+
         String prompt = PromptConstant.AGENT4_IMAGE_REQUIREMENTS_PROMPT
                 .replace("{mainTitle}", state.getTitle().getMainTitle())
-                .replace("{content}", state.getContent());
+                .replace("{content}", state.getContent())
+                .replace("{availableMethods}", availableMethods);
 
         String content = callLlm(prompt);
-        List<ArticleState.ImageRequirement> imageRequirements = parseJsonListResponse(
+        ArticleState.Agent4Result agent4Result = parseJsonResponse(
                 content,
-                new TypeToken<List<ArticleState.ImageRequirement>>() {
-                },
+                ArticleState.Agent4Result.class,
                 "配图需求"
         );
-        state.setImageRequirements(imageRequirements);
-        log.info("智能体4：配图需求分析成功, count={}", imageRequirements.size());
+
+        // 更新正文为包含占位符的版本
+        state.setContent(agent4Result.getContentWithPlaceholders());
+        state.setImageRequirements(agent4Result.getImageRequirements());
+        log.info("智能体4：配图需求分析成功, count={}, 已在正文中插入占位符",
+                agent4Result.getImageRequirements().size());
     }
+
 
     /**
      *  agent 5 生成图片
@@ -156,25 +165,32 @@ public class ArticleAgentService {
     public void agent5GenerateImages(ArticleState state, Consumer<String> streamHandler) {
         List<ArticleState.ImageResult> imageResults = new ArrayList<>();
         for (ArticleState.ImageRequirement requirement : state.getImageRequirements()) {
-            log.info("智能体5：开始检索配图, position={}, keywords={}", requirement.getPosition(), requirement.getKeywords());
-            String imageUrl = imageSearchService.searchImage(requirement.getKeywords());
+            String imageSource = requirement.getImageSource();
+            log.info("智能体5：开始获取配图, position={}, imageSource={}, keywords={}",
+                    requirement.getPosition(), imageSource, requirement.getKeywords());
+            // 构建图片请求对象
+            ImageRequest imageRequest = ImageRequest.builder()
+                    .keywords(requirement.getKeywords())
+                    .prompt(requirement.getPrompt())
+                    .position(requirement.getPosition())
+                    .type(requirement.getType())
+                    .build();
 
-            // 降级策略
-            ImageMethodEnum method = imageSearchService.getMethod();
-            if (StrUtil.hasBlank(imageUrl)) {
-                imageUrl = imageSearchService.getFallbackImage(requirement.getPosition());
-                method = ImageMethodEnum.PICSUM;
-                log.warn("智能体5：图片检索失败, 使用降级方案, position={}", requirement.getPosition());
-            }
+            // 使用策略模式获取图片并统一上传到 COS
+            ImageServiceStrategy.ImageResult result = imageServiceStrategy.getImageAndUpload(imageSource, imageRequest);
+            String cosUrl = result.getUrl();
+            ImageMethodEnum method = result.getMethod();
 
-            // 创建配图结果
-            ArticleState.ImageResult imageResult = buildImageResult(requirement, imageUrl, method);
+            // 创建配图结果（URL 已经是 COS 地址）
+            ArticleState.ImageResult imageResult = buildImageResult(requirement, cosUrl, method);
             imageResults.add(imageResult);
 
-            // 推送单张配图
-            String imageCompletedMessage = SseMessageTypeEnum.AGENT5_COMPLETE.getStreamingPrefix() + GsonUtils.toJson(imageResult);
-            streamHandler.accept(imageCompletedMessage);
-            log.info("智能体5：配图检索成功, position={}, method={}", requirement.getPosition(), method.getValue());
+            // 推送单张配图完成
+            String imageCompleteMessage = SseMessageTypeEnum.IMAGE_COMPLETE.getStreamingPrefix() + GsonUtils.toJson(imageResult);
+            streamHandler.accept(imageCompleteMessage);
+
+            log.info("智能体5：配图获取并上传成功, position={}, method={}, cosUrl={}",
+                    requirement.getPosition(), method.getValue(), cosUrl);
         }
         state.setImages(imageResults);
         log.info("智能体5：所有配图生成完成, count={}", imageResults.size());
@@ -187,18 +203,16 @@ public class ArticleAgentService {
             state.setFullContent(content);
             return;
         }
-        StringBuilder sb = new StringBuilder();
-        String[] lines = content.split("\n");
-        for (String line : lines) {
-            sb.append(line).append("\n");
-            if (line.startsWith("##")) {
-                // ## 标题 （注：## 后面包含一个空格，所以从3开始截取才能直接截取到标题文字部分
-                String sectionTitle = line.substring(3).trim();
-                insertImageAfterSection(sb, images, sectionTitle);
+        String fullContent = content;
+        for (ArticleState.ImageResult image : images) {
+            String placeholder = image.getPlaceholderId();
+            if(placeholder != null && !placeholder.isEmpty()) {
+                String imageMarkdown = "![" + image.getDescription() + "](" + image.getUrl() + ")";
+                fullContent = fullContent.replace(placeholder,imageMarkdown);
             }
         }
-        state.setFullContent(sb.toString());
-        log.info("图文合成完成, fullContentLength={}", sb.length());
+        state.setFullContent(fullContent);
+        log.info("图文合成完成, fullContentLength={}", fullContent.length());
     }
 
 
@@ -252,16 +266,23 @@ public class ArticleAgentService {
         }
     }
 
-    private ArticleState.ImageResult buildImageResult(ArticleState.ImageRequirement requirement, String imageUrl, ImageMethodEnum method) {
+    /**
+     * 构建配图结果对象
+     */
+    private ArticleState.ImageResult buildImageResult(ArticleState.ImageRequirement requirement,
+                                                      String imageUrl,
+                                                      ImageMethodEnum method) {
         ArticleState.ImageResult imageResult = new ArticleState.ImageResult();
         imageResult.setPosition(requirement.getPosition());
-        imageResult.setKeywords(requirement.getKeywords());
-        imageResult.setMethod(method.getValue());
-        imageResult.setDescription(requirement.getType());
-        imageResult.setSectionTitle(requirement.getSectionTitle());
         imageResult.setUrl(imageUrl);
+        imageResult.setMethod(method.getValue());
+        imageResult.setKeywords(requirement.getKeywords());
+        imageResult.setSectionTitle(requirement.getSectionTitle());
+        imageResult.setDescription(requirement.getType());
+        imageResult.setPlaceholderId(requirement.getPlaceholderId());  // 记录占位符ID
         return imageResult;
     }
+
 
     private void insertImageAfterSection(StringBuilder fullContent, List<ArticleState.ImageResult> images, String sectionTitle) {
         for (ArticleState.ImageResult image : images) {
@@ -270,5 +291,50 @@ public class ArticleAgentService {
                 break;
             }
         }
+    }
+
+    /**
+     * 构建可用配图方式说明
+     */
+    private String buildAvailableMethodsDescription(List<String> enabledMethods) {
+        // 如果为空或 null，表示支持所有方式
+        if (enabledMethods == null || enabledMethods.isEmpty()) {
+            return getAllMethodsDescription();
+        }
+
+        // 只描述允许的方式
+        StringBuilder sb = new StringBuilder();
+        for (String method : enabledMethods) {
+            ImageMethodEnum methodEnum = ImageMethodEnum.getByValue(method);
+            if (methodEnum != null && !methodEnum.isFallback()) {
+                sb.append("   - ").append(methodEnum.getValue())
+                        .append(": ").append(getMethodUsageDescription(methodEnum))
+                        .append("\n");
+            }
+        }
+        return sb.toString();
+    }
+
+    private String getAllMethodsDescription() {
+        return """
+                - PEXELS: 适合真实场景、产品照片、人物照片、自然风景等写实图片
+                - NANO_BANANA: 适合创意插画、信息图表、需要文字渲染、抽象概念、艺术风格等 AI 生成图片
+                - MERMAID: 适合流程图、架构图、时序图、关系图、甘特图等结构化图表
+                - ICONIFY: 适合图标、符号、小型装饰性图标（如：箭头、勾选、星星、心形等）
+                - EMOJI_PACK: 适合表情包、搞笑图片、轻松幽默的配图
+                - SVG_DIAGRAM: 适合概念示意图、思维导图样式、逻辑关系展示（不涉及精确数据）
+                """;
+    }
+
+    private String getMethodUsageDescription(ImageMethodEnum method) {
+        return switch (method) {
+            case PEXELS -> "适合真实场景、产品照片、人物照片、自然风景等写实图片";
+            case NANO_BANANA -> "适合创意插画、信息图表、需要文字渲染、抽象概念、艺术风格等 AI 生成图片";
+            case MERMAID -> "适合流程图、架构图、时序图、关系图、甘特图等结构化图表";
+            case ICONIFY -> "适合图标、符号、小型装饰性图标（如：箭头、勾选、星星、心形等）";
+            case EMOJI_PACK -> "适合表情包、搞笑图片、轻松幽默的配图";
+            case SVG_DIAGRAM -> "适合概念示意图、思维导图样式、逻辑关系展示（不涉及精确数据）";
+            default -> method.getDescription();
+        };
     }
 }
