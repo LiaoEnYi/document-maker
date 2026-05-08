@@ -67,6 +67,22 @@ public class ArticleState implements Serializable {
     private String fullContent;
 
     /**
+     * 文章生成风格
+     */
+    private String style;
+
+    /**
+     * 当前阶段
+     */
+    private String phase;
+
+    /**
+     * 用户补充描述
+     */
+    private String userDescription;
+
+    private List<TitleOption> titleOptions;
+    /**
      * 标题结果
      */
     @Data
@@ -137,5 +153,14 @@ public class ArticleState implements Serializable {
     public static class Agent4Result implements Serializable {
         private String contentWithPlaceholders;
         private List<ImageRequirement> imageRequirements;
+    }
+
+    /**
+     * 标题方案
+     */
+    @Data
+    public static class TitleOption implements Serializable {
+        private String mainTitle;
+        private String subTitle;
     }
 }

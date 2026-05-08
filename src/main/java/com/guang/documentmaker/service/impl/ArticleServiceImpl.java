@@ -1,16 +1,19 @@
 package com.guang.documentmaker.service.impl;
 
 import cn.hutool.core.util.IdUtil;
+import com.google.gson.reflect.TypeToken;
 import com.guang.documentmaker.exception.BusinessException;
 import com.guang.documentmaker.exception.ErrorCode;
 import com.guang.documentmaker.exception.ThrowUtils;
 import com.guang.documentmaker.mapper.ArticleMapper;
 import com.guang.documentmaker.model.dto.article.ArticleQueryRequest;
 import com.guang.documentmaker.model.dto.article.ArticleState;
+import com.guang.documentmaker.model.enmus.ArticlePhaseEnum;
 import com.guang.documentmaker.model.enmus.ArticleStatusEnum;
 import com.guang.documentmaker.model.entity.Article;
 import com.guang.documentmaker.model.entity.User;
 import com.guang.documentmaker.model.vo.ArticleVO;
+import com.guang.documentmaker.service.ArticleAgentService;
 import com.guang.documentmaker.service.ArticleService;
 import com.guang.documentmaker.utils.GsonUtils;
 import com.mybatisflex.core.paginate.Page;
@@ -18,6 +21,7 @@ import com.mybatisflex.core.query.QueryWrapper;
 import com.mybatisflex.spring.service.impl.ServiceImpl;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -35,12 +39,20 @@ import static com.guang.documentmaker.constant.UserConstant.ADMIN_ROLE;
 @Service
 public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article> implements ArticleService {
 
+    private final ArticleAgentService articleAgentService;
+
+    public ArticleServiceImpl(ArticleAgentService articleAgentService) {
+        this.articleAgentService = articleAgentService;
+    }
+
     @Override
-    public String createArticleTask(String topic, User loginUser) {
+    @Transactional(rollbackFor = Exception.class)
+    public String createArticleTask(String topic, String style, User loginUser) {
         String taskId = IdUtil.simpleUUID();
         Article article = new Article();
         article.setTaskId(taskId);
         article.setUserId(loginUser.getId());
+        article.setStyle(style);
         article.setTopic(topic);
         article.setStatus(ArticleStatusEnum.PROCESSING.getValue());
         article.setCreateTime(LocalDateTime.now());
@@ -48,6 +60,7 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article> impl
         log.info("文章任务已创建, taskId={}, userId={}", taskId, loginUser.getId());
         return taskId;
     }
+
     @Override
     public Article getByTaskId(String taskId) {
         return this.getOne(
@@ -131,6 +144,7 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article> impl
         // 转换为 VO
         return convertToVOPage(articlePage);
     }
+
     @Override
     public ArticleVO getArticleDetail(String taskId, User loginUser) {
         Article article = getByTaskId(taskId);
@@ -141,6 +155,7 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article> impl
 
         return ArticleVO.objToVo(article);
     }
+
     @Override
     public boolean deleteArticle(Long id, User loginUser) {
         Article article = this.getById(id);
@@ -152,6 +167,101 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article> impl
         // 逻辑删除
         return this.removeById(id);
     }
+
+    @Override
+    public void confirmTitle(String taskId, String mainTitle, String subTitle, String userDescription, User loginUser) {
+        Article article = this.getByTaskId(taskId);
+        ThrowUtils.throwIf(article == null, ErrorCode.NOT_FOUND_ERROR, "文章数据不存在");
+
+        checkArticlePermission(article, loginUser);
+
+        ArticlePhaseEnum currentPhase = ArticlePhaseEnum.getByValue(article.getPhase());
+        ThrowUtils.throwIf(currentPhase != ArticlePhaseEnum.TITLE_SELECTING, ErrorCode.OPERATION_ERROR, "当前阶段不允许这个操作");
+
+        article.setMainTitle(mainTitle);
+        article.setSubTitle(subTitle);
+        article.setPhase(ArticlePhaseEnum.OUTLINE_GENERATING.getValue());
+        article.setUserDescription(userDescription);
+        this.updateById(article);
+        log.info("用户确认标题，taskId={},mainTitle={}", taskId, mainTitle);
+    }
+
+    @Override
+    public void confirmOutline(String taskId, List<ArticleState.OutlineSection> outline, User loginUser) {
+        Article article = getByTaskId(taskId);
+        ThrowUtils.throwIf(article == null, ErrorCode.NOT_FOUND_ERROR, "文章不存在");
+
+        // 校验权限
+        checkArticlePermission(article, loginUser);
+
+        // 校验当前阶段（必须是 OUTLINE_EDITING）
+        ArticlePhaseEnum currentPhase = ArticlePhaseEnum.getByValue(article.getPhase());
+        ThrowUtils.throwIf(currentPhase != ArticlePhaseEnum.OUTLINE_EDITING,
+                ErrorCode.OPERATION_ERROR, "当前阶段不允许此操作");
+
+        // 保存用户编辑后的大纲
+        article.setOutline(GsonUtils.toJson(outline));
+        article.setPhase(ArticlePhaseEnum.CONTENT_GENERATING.getValue());
+
+        this.updateById(article);
+        log.info("用户确认大纲, taskId={}, sectionsCount={}", taskId, outline.size());
+    }
+
+    @Override
+    public void updatePhase(String taskId, ArticlePhaseEnum phase) {
+        Article article = getByTaskId(taskId);
+        if (article == null) {
+            log.error("文章记录不存在, taskId={}", taskId);
+            return;
+        }
+
+        article.setPhase(phase.getValue());
+        this.updateById(article);
+        log.info("文章阶段已更新, taskId={}, phase={}", taskId, phase.getValue());
+    }
+
+    @Override
+    public void saveTitleOptions(String taskId, List<ArticleState.TitleOption> titleOptions) {
+        Article article = getByTaskId(taskId);
+        if (article == null) {
+            log.error("文章记录不存在, taskId={}", taskId);
+            return;
+        }
+
+        article.setTitleOptions(GsonUtils.toJson(titleOptions));
+        this.updateById(article);
+        log.info("标题方案已保存, taskId={}, optionsCount={}", taskId, titleOptions.size());
+    }
+
+    @Override
+    public List<ArticleState.OutlineSection> aiModifyOutline(String taskId, String modifySuggestion, User loginUser) {
+        Article article = getByTaskId(taskId);
+        ThrowUtils.throwIf(article == null, ErrorCode.NOT_FOUND_ERROR, "文章不存在");
+
+        // 校验权限
+        checkArticlePermission(article, loginUser);
+
+        // 校验当前阶段（必须是 OUTLINE_EDITING）
+        ArticlePhaseEnum currentPhase = ArticlePhaseEnum.getByValue(article.getPhase());
+        ThrowUtils.throwIf(currentPhase != ArticlePhaseEnum.OUTLINE_EDITING,
+                ErrorCode.OPERATION_ERROR, "当前阶段不允许此操作");
+
+        List<ArticleState.OutlineSection> currentOutline = GsonUtils.fromJson(article.getOutline(),
+                new TypeToken<List<ArticleState.OutlineSection>>() {
+                });
+        List<ArticleState.OutlineSection> modifiedOutline = articleAgentService.aiModifyOutline(
+                article.getMainTitle(),
+                article.getSubTitle(),
+                currentOutline,
+                modifySuggestion
+        );
+        article.setOutline(GsonUtils.toJson(modifiedOutline));
+        this.updateById(article);
+
+        log.info("AI修改大纲完成, taskId={}, sectionsCount={}", taskId, modifiedOutline.size());
+        return modifiedOutline;
+    }
+
     /**
      * 校验文章权限
      *
@@ -164,6 +274,7 @@ public class ArticleServiceImpl extends ServiceImpl<ArticleMapper, Article> impl
             throw new BusinessException(ErrorCode.NO_AUTH_ERROR);
         }
     }
+
     /**
      * 将文章分页结果转换为 VO 分页
      *

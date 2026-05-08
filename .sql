@@ -52,3 +52,14 @@ create table if not exists article
     INDEX idx_createTime (createTime),
     INDEX idx_userId_status (userId, status)
 ) comment '文章表' collate = utf8mb4_unicode_ci;
+
+-- 新增style文章风格字段
+alter table article
+    add column style varchar(20) null comment '文章风格：tech/emotional/educational/humorous' after topic;
+
+-- human-in-the-loop 中间产物字段
+alter table article
+    add column phase varchar(50) default 'PENDING' comment '当前阶段：PENDING/TITLE_GENERATING/TITLE_SELECTING/OUTLINE_GENERATING/OUTLINE_EDITING/CONTENT_GENERATING' AFTER status,
+    add column titleOptions JSON null comment '标题方案列表（3-5个方案）' AFTER subTitle,
+    add column userDescription text comment '用户补充描述' after topic,
+    add column enabledImageMethods JSON NULL COMMENT '允许的配图方式列表' AFTER userDescription;
