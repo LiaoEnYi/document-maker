@@ -42,7 +42,7 @@ public class User implements Serializable {
     private LocalDateTime editTime;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
-
+    private LocalDateTime vipTime;
     /**
      * 逻辑删除
      */

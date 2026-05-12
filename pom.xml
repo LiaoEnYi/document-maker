@@ -133,11 +133,17 @@
             <artifactId>jsoup</artifactId>
             <version>1.15.3</version>
         </dependency>
-
+        <!--腾讯cos-->
         <dependency>
             <groupId>com.qcloud</groupId>
             <artifactId>cos_api</artifactId>
             <version>5.6.227</version>
+        </dependency>
+        <!-- Stripe Java SDK -->
+        <dependency>
+            <groupId>com.stripe</groupId>
+            <artifactId>stripe-java</artifactId>
+            <version>31.2.0</version>
         </dependency>
     </dependencies>
 
