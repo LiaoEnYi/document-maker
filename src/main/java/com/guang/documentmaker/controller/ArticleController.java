@@ -1,5 +1,6 @@
 package com.guang.documentmaker.controller;
 
+import com.guang.documentmaker.annotation.AgentExecute;
 import com.guang.documentmaker.annotation.AuthCheck;
 import com.guang.documentmaker.common.BaseResponse;
 import com.guang.documentmaker.common.DeleteRequest;
@@ -10,12 +11,15 @@ import com.guang.documentmaker.manager.SseEmitManager;
 import com.guang.documentmaker.model.dto.article.*;
 import com.guang.documentmaker.model.enmus.ArticleStyleEnum;
 import com.guang.documentmaker.model.entity.User;
+import com.guang.documentmaker.model.vo.AgentExecutionStats;
 import com.guang.documentmaker.model.vo.ArticleVO;
+import com.guang.documentmaker.service.AgentLogService;
 import com.guang.documentmaker.service.ArticleAsyncService;
 import com.guang.documentmaker.service.ArticleService;
 import com.guang.documentmaker.service.UserService;
 import com.mybatisflex.core.paginate.Page;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletRequest;
@@ -42,6 +46,9 @@ public class ArticleController {
 
     @Resource
     private UserService userService;
+
+    @Resource
+    private AgentLogService agentLogService;
 
     /**
      * 创建文章任务
@@ -219,4 +226,13 @@ public class ArticleController {
 
         return ResultUtils.success(result);
     }
+
+    @GetMapping("/execution-logs/{taskId}")
+    @Operation(summary = "获取任务执行日志")
+    public BaseResponse<AgentExecutionStats> getExecutionLogs(@PathVariable String taskId) {
+        ThrowUtils.throwIf(taskId == null || taskId.trim().isEmpty(), ErrorCode.PARAMS_ERROR, "任务ID不能为空");
+        AgentExecutionStats executionStats = agentLogService.getExecutionStats(taskId);
+        return ResultUtils.success(executionStats);
+    }
+
 }

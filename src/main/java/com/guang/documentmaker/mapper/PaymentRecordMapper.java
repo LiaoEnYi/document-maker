@@ -9,6 +9,5 @@ import org.apache.ibatis.annotations.Mapper;
  *
  * @author Ocean
  */
-@Mapper
 public interface PaymentRecordMapper extends BaseMapper<PaymentRecord> {
 }
