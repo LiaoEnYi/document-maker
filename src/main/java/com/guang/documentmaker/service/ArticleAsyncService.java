@@ -1,6 +1,8 @@
 package com.guang.documentmaker.service;
 
 import com.google.gson.reflect.TypeToken;
+import com.guang.documentmaker.agent.graph.ArticleAgentGraph;
+import com.guang.documentmaker.config.AgentConfig;
 import com.guang.documentmaker.exception.ErrorCode;
 import com.guang.documentmaker.exception.ThrowUtils;
 import com.guang.documentmaker.manager.SseEmitManager;
@@ -37,6 +39,11 @@ public class ArticleAsyncService {
 
     @Resource
     private ArticleService articleService;
+
+    @Resource
+    private ArticleAgentGraph articleAgentGraph;
+    @Resource
+    private AgentConfig agentConfig;
 
     /**
      * 异步生成文章
@@ -91,6 +98,7 @@ public class ArticleAsyncService {
 
     @Async("articleExecutor")
     public void executePhase1(String taskId, String topic, String style) {
+        boolean orchestratorEnabled = agentConfig.isOrchestratorEnabled();
         log.info("阶段1异步任务开始, taskId={}, topic={}, style={}", taskId, topic, style);
         try {
             // update status
@@ -103,10 +111,15 @@ public class ArticleAsyncService {
             state.setTaskId(taskId);
             state.setTopic(topic);
             state.setStyle(style);
-
-            articleAgentService.executePhase1_GenerateTitles(state, message -> {
-                handleAgentMessage(taskId, message, state);
-            });
+            if (orchestratorEnabled) {
+                articleAgentGraph.executePhase1_GenerateTitles(state, message -> {
+                    handleAgentMessage(taskId, message, state);
+                });
+            } else {
+                articleAgentService.executePhase1_GenerateTitles(state, message -> {
+                    handleAgentMessage(taskId, message, state);
+                });
+            }
             // 保存标题方案到数据库
             articleService.saveTitleOptions(taskId, state.getTitleOptions());
 
@@ -132,6 +145,7 @@ public class ArticleAsyncService {
 
     @Async("articleExecutor")
     public void executePhase2(String taskId) {
+        boolean orchestratorEnabled = agentConfig.isOrchestratorEnabled();
         log.info("阶段2异步任务开始, taskId={}", taskId);
         try {
             Article article = articleService.getByTaskId(taskId);
@@ -143,10 +157,15 @@ public class ArticleAsyncService {
             ArticleState.TitleResult titleResult = new ArticleState.TitleResult();
             titleResult.setMainTitle(article.getMainTitle());
             titleResult.setSubTitle(article.getSubTitle());
-
-            articleAgentService.executePhase2_GenerateOutline(state, message -> {
-                handleAgentMessage(taskId, message, state);
-            });
+            if (orchestratorEnabled) {
+                articleAgentGraph.executePhase2_GenerateOutline(state, message -> {
+                    handleAgentMessage(taskId, message, state);
+                });
+            } else {
+                articleAgentService.executePhase2_GenerateOutline(state, message -> {
+                    handleAgentMessage(taskId, message, state);
+                });
+            }
             Article articleToUpdate = articleService.getByTaskId(taskId);
             articleToUpdate.setOutline(GsonUtils.toJson(state.getOutline().getSections()));
             articleService.updateById(articleToUpdate);
@@ -167,6 +186,7 @@ public class ArticleAsyncService {
 
     @Async("articleExecutor")
     public void executePhase3(String taskId) {
+        boolean orchestratorEnabled = agentConfig.isOrchestratorEnabled();
         log.info("阶段3异步任务开始, taskId={}", taskId);
         try {
             Article article = articleService.getByTaskId(taskId);
@@ -193,16 +213,21 @@ public class ArticleAsyncService {
             // 设置大纲
             List<ArticleState.OutlineSection> outlineSections = GsonUtils.fromJson(
                     article.getOutline(),
-                    new TypeToken<List<ArticleState.OutlineSection>>(){}
+                    new TypeToken<List<ArticleState.OutlineSection>>() {
+                    }
             );
             ArticleState.OutlineResult outlineResult = new ArticleState.OutlineResult();
             outlineResult.setSections(outlineSections);
             state.setOutline(outlineResult);
-
-            articleAgentService.executePhase3_GenerateContent(state, message -> {
-                handleAgentMessage(taskId, message, state);
-            });
-
+            if (orchestratorEnabled) {
+                articleAgentGraph.executePhase3_GenerateContent(state, message -> {
+                    handleAgentMessage(taskId, message, state);
+                });
+            } else {
+                articleAgentService.executePhase3_GenerateContent(state, message -> {
+                    handleAgentMessage(taskId, message, state);
+                });
+            }
             // 保存完整文章到数据库
             articleService.saveArticleContent(taskId, state);
 
